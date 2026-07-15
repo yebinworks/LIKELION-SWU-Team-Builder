@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LIKELION SWU Team Builder</title>
+  <link rel="stylesheet" href="./style.css">
+  <!-- Pretendard 폰트 -->
+  <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css" />
+  <!-- Vue 3 CDN -->
+  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+</head>
+<body>
+  <div id="app" v-cloak>
+    <!-- 플로팅 헤더 -->
+    <header class="glass-header">
+      <div class="logo">
+        <span class="symbol">◆</span> LIKELION SWU Team Builder
+      </div>
+      <div class="admin-auth">
+        <label>ADMIN KEY </label>
+        <input type="password" v-model="secretKey" placeholder="••••">
+      </div>
+    </header>
+
+    <main class="main-layout">
+      <!-- ================= 동아리원, 지난 활동 팀 영역 ================= -->
+      <div class="left-container">
+        
+        <!-- 동아리원 관리 -->
+        <section class="glass-card">
+          <h2 class="section-title">👥 동아리원 관리 <span class="accent-count">({{ members.length }}명)</span></h2>
+          
+          <!-- 멤버 추가 -->
+          <form @submit.prevent="addMember" class="add-form">
+            <input type="text" v-model="newMember.name" placeholder="이름 입력" required class="glass-input">
+            <div class="custom-dropdown" v-click-outside="closeDropdown">
+              <!-- 현재 선택된 값 표시창 -->
+              <div class="dropdown-trigger" @click="toggleDropdown">
+                <span>{{ newMember.part ? getPartLabel(newMember.part) : '파트 선택' }}</span>
+                <span class="dropdown-arrow" :class="{ open: isDropdownOpen }">▼</span>
+              </div>
+              
+              <!-- 옵션 드롭다운 -->
+              <ul class="dropdown-menu" v-if="isDropdownOpen">
+                <li @click="selectPart('pm_design')">기획/디자인</li>
+                <li @click="selectPart('frontend')">프론트엔드</li>
+                <li @click="selectPart('backend')">백엔드</li>
+              </ul>
+            </div>
+            <button type="submit" class="swu-btn">추가</button>
+          </form>
+
+          <!-- 동아리원 리스트 -->
+          <div class="member-badge-container">
+            <div 
+              v-for="member in members" 
+              :key="member.id"
+              class="drag-member-tag"
+              :class="member.part"
+            >
+              {{ member.name }} <span class="part-text">({{ getPartLabel(member.part) }})</span>
+              <span @click="deleteMember(member.id)" class="badge-delete-btn">×</span>
+            </div>
+            <div v-if="members.length === 0" class="empty-text">
+              등록된 동아리원이 없습니다.
+            </div>
+          </div>
+        </section>
+
+        <!-- 지난 활동 팀 입력 -->
+        <section class="glass-card">
+          <h2 class="section-title">
+            <span>📜 지난 활동 팀 입력</span>
+            <button type="button" @click="openHistoryModal" class="swu-btn outline" style="padding: 6px 12px !important; font-size: 11px !important;">
+              지난 활동 팀 보기
+            </button>
+          </h2>
+          <p class="guide-text">이전 활동에서 매칭되었던 팀 정보를 저장하세요.</p>
+          
+          <div class="form-group">
+            <input type="text" v-model="pastActivityForm.title" placeholder="과거 활동명 (예: 아이디어톤)" class="glass-input full-width">
+          </div>
+
+          <div class="form-group inline-inputs" style="display: flex; gap: 12px; align-items: center; margin-top: 15px;">
+            <label class="input-label">팀 수</label>
+            <input type="number" v-model.number="pastActivityForm.teamCount" min="1" class="glass-input num-input">
+            <button type="button" @click="setupPastTeams" class="swu-btn outline">팀 목록 만들기</button>
+          </div>
+
+          <!-- 과거 팀 조립 레이아웃 -->
+          <div v-if="pastActivityForm.teams.length > 0" class="past-teams-container">
+            
+            <!-- 대기 멤버 풀 -->
+            <div class="past-waiting-pool">
+              <h5 class="pool-title">🏃‍♂️ 대기 중인 멤버</h5>
+              <div class="drag-pool-box" @dragover.prevent @drop="onDropToPastWaiting">
+                <div 
+                  v-for="member in pastWaitingMembers" 
+                  :key="member.id"
+                  class="drag-member-tag"
+                  :class="member.part"
+                  draggable="true"
+                  @dragstart="onDragStartPast($event, member, 'waiting')"
+                >
+                  {{ member.name }}
+                </div>
+                <div v-if="pastWaitingMembers.length === 0" class="empty-waiting-pool">모든 멤버 배치 완료!</div>
+              </div>
+            </div>
+
+            <!-- 생성된 팀 목록 -->
+            <div class="past-grid">
+              <div v-for="(team, index) in pastActivityForm.teams" :key="index" class="past-team-card">
+                <div class="team-header">👥 {{ index + 1 }}팀</div>
+                <div 
+                  class="team-member-dropzone" 
+                  @dragover.prevent 
+                  @drop="onDropToPastTeam($event, index)"
+                >
+                  <div 
+                    v-for="mId in team.memberIds" 
+                    :key="mId"
+                    class="drag-member-tag"
+                    :class="getMemberById(mId)?.part"
+                    draggable="true"
+                    @dragstart="onDragStartPast($event, getMemberById(mId), index)"
+                  >
+                    {{ getMemberNameById(mId) }}
+                  </div>
+                  <div v-if="team.memberIds.length === 0" class="empty-dropzone">드래그하여 멤버 추가</div>
+                </div>
+              </div>
+            </div>
+
+            <button @click="savePastActivity" class="swu-btn" style="margin-top: 25px;">
+              💾 지난 활동 팀 저장
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <!-- ================= 새로운 팀 빌딩 영역 ================= -->
+      <div class="right-container">
+        <section class="glass-card">
+          <h2 class="section-title">🛠️ 새로운 팀 빌딩</h2>
+          
+          <div class="match-form">
+            <div class="form-group">
+              <label class="input-label">활동 이름</label>
+              <input type="text" v-model="projectForm.title" placeholder="예: 중앙 해커톤" class="glass-input full-width">
+            </div>
+            
+            <div class="form-group inline-inputs-grid">
+              <div class="setting-item">
+                <label>팀 개수</label>
+                <input type="number" v-model.number="projectForm.teamCount" min="1" class="glass-input">
+              </div>
+              <div class="setting-item">
+                <label>기획/디자인 수</label>
+                <input type="number" v-model.number="projectForm.pmDesignPerTeam" min="0" class="glass-input">
+              </div>
+              <div class="setting-item">
+                <label>프론트엔드 수</label>
+                <input type="number" v-model.number="projectForm.frontendPerTeam" min="0" class="glass-input">
+              </div>
+              <div class="setting-item">
+                <label>백엔드 수</label>
+                <input type="number" v-model.number="projectForm.backendPerTeam" min="0" class="glass-input">
+              </div>
+            </div>
+            
+            <button @click="buildTeams" class="swu-btn" style="margin-top: 25px;">✨ 팀 빌딩 시작</button>
+          </div>
+
+          <hr class="separator" v-if="generatedTeams.length > 0">
+
+          <!-- 실시간 매칭 결과 뷰 -->
+          <div v-if="generatedTeams.length > 0" class="matching-results">
+            <h3 class="result-title">📋 팀 빌딩 결과</h3>
+            <p class="guide-text">멤버 배치는 이름을 드래그하여 조정할 수 있습니다.
+              <br>현재 결과는 다른 파트를 포함하여, 이전 팀 빌딩과 겹치는 조합이 가장 적도록 최적화된 매칭입니다.</p>
+            
+            <!-- 대기소 영역 -->
+            <div class="new-waiting-pool">
+              <h5 class="pool-title">🏃‍♂️ 배정 대기 / 미참여 멤버</h5>
+              <div class="drag-pool-box" @dragover.prevent @drop="onDropToNewWaiting">
+                <div 
+                  v-for="member in newWaitingMembers" 
+                  :key="member.id"
+                  class="drag-member-tag"
+                  :class="member.part"
+                  draggable="true"
+                  @dragstart="onDragStartNew($event, member, 'waiting')"
+                >
+                  {{ member.name }}
+                </div>
+                <div v-if="newWaitingMembers.length === 0" class="empty-waiting-pool">모든 멤버가 팀에 참가했습니다!</div>
+              </div>
+            </div>
+
+            <!-- 조 생성 결과 그리드 -->
+            <div class="teams-grid">
+              <div v-for="team in generatedTeams" :key="team.teamNumber" class="result-team-card">
+                <div class="team-header">🔥 {{ team.teamNumber }}팀</div>
+                <div 
+                  class="team-member-dropzone" 
+                  @dragover.prevent 
+                  @drop="onDropNewTeam($event, team.teamNumber)"
+                >
+                  <div 
+                    v-for="member in team.members" 
+                    :key="member.id"
+                    class="drag-member-tag"
+                    :class="member.part"
+                    draggable="true"
+                    @dragstart="onDragStartNew($event, member, team.teamNumber)"
+                  >
+                    {{ member.name }}
+                  </div>
+                  <div v-if="team.members.length === 0" class="empty-dropzone">드래그하여 멤버 이동</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 경고 및 성공 스테이트 -->
+            <div v-if="overlappingPairs.length > 0" class="warning-section">
+              <div class="warn-head">⚠️ 동일 파트 내 이전 팀 빌딩과 중복 조합 발견</div>
+              <ul>
+                <li v-for="pair in overlappingPairs" :key="pair.key">
+                  - <strong>{{ pair.m1 }}</strong> & <strong>{{ pair.m2 }}</strong> ({{ pair.projectTitle }})
+                </li>
+              </ul>
+            </div>
+            <div v-else class="success-section">
+              🎉 동일 파트 내 겹치는 조합이 없습니다.
+            </div>
+
+            <button @click="saveProjectAndTeams" class="swu-btn" style="margin-top: 25px;">💾 새로운 팀 저장</button>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- ================= 팝업 모달: 지난 활동 팀 보기 ================= -->
+    <div v-if="isHistoryModalOpen" class="modal-overlay" @click.self="closeHistoryModal">
+      <div class="modal-content glass-card">
+        <div class="modal-header">
+          <h3>📜 지난 활동 팀 정보 관리</h3>
+          <button @click="closeHistoryModal" class="modal-close-btn">×</button>
+        </div>
+
+        <div class="modal-body">
+          <div v-if="pastProjects.length === 0" class="empty-text" style="padding: 40px 0;">
+            저장된 지난 활동이 없습니다.
+          </div>
+          
+          <div class="history-list-container" v-else>
+            <!-- 개별 프로젝트 카드 -->
+            <div v-for="proj in pastProjects" :key="proj.id" class="history-project-card">
+              <div class="history-proj-header">
+                <span class="proj-title">✨ {{ proj.title }}</span>
+                <button @click="deleteProject(proj.id)" class="swu-btn outline" style="padding: 5px 10px !important; font-size: 11px !important;">
+                  활동 삭제
+                </button>
+              </div>
+
+              <!-- 프로젝트 내 생성된 조 정보 그리드 -->
+              <div class="history-teams-grid">
+                <div v-for="team in proj.teams" :key="team.teamNumber" class="history-team-box">
+                  <div class="history-team-title">{{ team.teamNumber }}팀</div>
+                  <div class="history-members-list">
+                    <div 
+                      v-for="mId in team.memberIds" 
+                      :key="mId" 
+                      class="drag-member-tag"
+                      :class="getMemberById(mId)?.part"
+                      style="cursor: default;"
+                    >
+                      {{ getMemberNameById(mId) }}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+
+  <!-- 글래스모피즘 푸터 -->
+  <footer class="glass-footer">
+    <div class="footer-container">
+      <!-- 슈멋사 공식 연락처 -->
+      <div class="footer-contact">
+        CONTACT 
+        <a href="https://www.instagram.com/likelion_swu/" target="_blank" rel="noopener noreferrer">
+          @likelion_swu
+        </a>
+      </div>
+      
+      <!-- 서울여대 멋사 14기 저작권 표시 -->
+      <div class="footer-copyright">
+        Copyright 2026. LIKELION SWU 14th All rights reserved.
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
